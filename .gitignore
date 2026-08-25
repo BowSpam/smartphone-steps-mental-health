@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+results/
+outputs/
+data/
+dataset/
+
+# Generated VCNet artifacts.
+*.pth
+*.pth.tar
+*.pt
+*.npy
+*.npz
+*.png
+*.tif
+*.tiff
+*.svg
+*.pdf
+
+# Never commit participant-level research data.
+*.csv
+*.xlsx
+*.xls
+*.sav
+*.dta
+data_new_distance*.csv
+data_with_new_vars.csv
