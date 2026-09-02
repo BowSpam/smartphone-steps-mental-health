@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,11 +11,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis.iv.run_analysis import (  # noqa: E402
     covariate_balance,
     iv_2sls_hc1,
+    prepare_data,
     table_s4_frame,
 )
 
 
 class TestIVEstimator(unittest.TestCase):
+    def test_preparation_retains_eleven_valid_days_and_excludes_ten(self):
+        complete = np.arange(100.0, 1_500.0, 100.0)
+        eleven_valid = complete.copy()
+        eleven_valid[[0, 6, 13]] = [np.nan, 0.0, np.nan]
+        ten_valid = complete.copy()
+        ten_valid[:4] = 0.0
+        frame = pd.DataFrame(
+            {
+                **{
+                    f"step_d{day}": [eleven_valid[day - 1], ten_valid[day - 1]]
+                    for day in range(1, 15)
+                },
+                **{f"PQ_{item}": [1, 1] for item in range(1, 10)},
+                **{f"GQ_{item}": [1, 1] for item in range(1, 8)},
+                "distance": [1.0, 2.0],
+                "dormitory": [1, 2],
+                "gender": [0, 1],
+                "grade": [1, 2],
+                "weight": [60.0, 61.0],
+                "cd": [0, 0],
+                "height": [1.70, 1.71],
+                "BMI": [20.8, 20.9],
+                "cl_1": [2, 3],
+                "floor": [4, 5],
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.csv"
+            frame.to_csv(path, index=False)
+            prepared, metadata = prepare_data(path)
+
+        self.assertEqual(len(prepared), 1)
+        self.assertEqual(prepared["valid_step_days"].item(), 11)
+        self.assertEqual(metadata["minimum_valid_days"], 11)
+
     def test_recovers_synthetic_effect(self):
         rng = np.random.default_rng(20260730)
         n = 20_000

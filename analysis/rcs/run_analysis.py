@@ -22,6 +22,8 @@ from patsy import build_design_matrices
 from sklearn.preprocessing import StandardScaler
 from statsmodels.stats.anova import anova_lm
 
+from analysis.step_preprocessing import preprocess_step_days
+
 COVARIATES = ["gender", "grade", "weight", "cd", "height", "BMI", "course", "floor"]
 STANDARDIZED_COVARIATES = ["grade", "weight", "height", "BMI", "course", "floor"]
 OUTCOME_SPECIFICATIONS = {
@@ -67,9 +69,9 @@ def prepare_analysis_data(
 ) -> PreparedRCSData:
     """Read one external CSV and construct the RCS analysis frame.
 
-    Step fields are used as supplied in the analysis-ready CSV. The repository
-    does not alter or persist participant-level records. A valid day is a
-    strictly positive, non-missing step value.
+    A valid day is a strictly positive, non-missing step value. Participants
+    meeting the valid-day threshold have missing days imputed along the 14-day
+    sequence before their average daily step count is calculated.
     """
     if outcome_key not in OUTCOME_SPECIFICATIONS:
         raise ValueError(f"Unknown outcome: {outcome_key}")
@@ -97,12 +99,12 @@ def prepare_analysis_data(
         raise ValueError(f"Required covariates are missing: {missing}")
 
     data = raw.copy()
-    data[step_columns] = data[step_columns].apply(pd.to_numeric, errors="coerce")
-    data["valid_days"] = ((data[step_columns] > 0) & data[step_columns].notna()).sum(
-        axis=1
+    processed_steps = preprocess_step_days(
+        data[step_columns], minimum_valid_days=minimum_valid_days
     )
-    data = data.loc[data["valid_days"] >= minimum_valid_days].copy()
-    data["raw_steps"] = data[step_columns].sum(axis=1, min_count=14) / 14.0
+    data["valid_days"] = processed_steps.valid_days
+    data["raw_steps"] = processed_steps.average_daily_steps
+    data = data.loc[processed_steps.eligible].copy()
     data["course"] = data[course_columns].sum(axis=1, min_count=1)
     data["outcome_raw"] = data[item_columns].sum(
         axis=1, min_count=int(specification["items"])
@@ -135,9 +137,7 @@ def prepare_analysis_data(
         "input_file": path.name,
         "input_sha256": file_sha256(path),
         "raw_rows": int(len(raw)),
-        "eligible_rows": int(
-            (raw[step_columns].gt(0).sum(axis=1) >= minimum_valid_days).sum()
-        ),
+        "eligible_rows": int(processed_steps.eligible.sum()),
         "analysis_rows": int(len(analysis)),
         "minimum_valid_days": minimum_valid_days,
         "step_columns": step_columns,
@@ -148,7 +148,13 @@ def prepare_analysis_data(
         "outcome_scale_raw": float(outcome_scaler.scale_[0]),
         "log_step_min": log_min,
         "log_step_max": log_max,
-        "step_preprocessing": "Analysis-ready step-day values were used as supplied.",
+        "step_preprocessing": (
+            "Non-positive step values were treated as missing; participants "
+            f"with at least {minimum_valid_days} valid days were retained; "
+            "internal gaps were linearly interpolated and leading/trailing "
+            "gaps were filled with the nearest observed value before "
+            "calculating the 14-day mean."
+        ),
     }
     return PreparedRCSData(frame=analysis, metadata=metadata)
 

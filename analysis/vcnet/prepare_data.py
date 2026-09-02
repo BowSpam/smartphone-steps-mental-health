@@ -11,6 +11,11 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
+from analysis.step_preprocessing import (
+    DEFAULT_MINIMUM_VALID_DAYS,
+    preprocess_step_days,
+)
+
 OUTCOMES = {
     "phq9": {"prefix": "PQ_", "items": 9, "name": "PHQ-9"},
     "gad7": {"prefix": "GQ_", "items": 7, "name": "GAD-7"},
@@ -41,11 +46,23 @@ def prepare_dataset(input_csv: Path, output_dir: Path, outcome_key: str) -> None
     missing = [column for column in required if column not in data.columns]
     if missing:
         raise KeyError(f"Missing required columns: {missing}")
-    if data[required].isna().any().any():
-        raise ValueError("Required analysis variables contain missing values")
+    non_step_required = (
+        outcome_columns
+        + course_columns
+        + [column for column in COVARIATES if column != "course"]
+    )
+    if data[non_step_required].isna().any().any():
+        raise ValueError("Required non-step analysis variables contain missing values")
+
+    raw_rows = len(data)
+    processed_steps = preprocess_step_days(
+        data[step_columns], minimum_valid_days=DEFAULT_MINIMUM_VALID_DAYS
+    )
+    data["valid_step_days"] = processed_steps.valid_days
+    data["avg_daily_steps"] = processed_steps.average_daily_steps
+    data = data.loc[processed_steps.eligible].copy()
 
     data["outcome_raw"] = data[outcome_columns].sum(axis=1)
-    data["avg_daily_steps"] = data[step_columns].sum(axis=1) / 14.0
     data["course"] = data[course_columns].sum(axis=1)
     outcome_mean = float(data["outcome_raw"].mean())
     outcome_std = float(data["outcome_raw"].std(ddof=0))
@@ -77,6 +94,9 @@ def prepare_dataset(input_csv: Path, output_dir: Path, outcome_key: str) -> None
 
     metadata = {
         "outcome_name": specification["name"],
+        "raw_rows": raw_rows,
+        "eligible_rows": int(len(data)),
+        "minimum_valid_days": DEFAULT_MINIMUM_VALID_DAYS,
         "outcome_mean_raw": outcome_mean,
         "outcome_std_raw": outcome_std,
         "log_avg_daily_steps_min": log_min,
@@ -88,6 +108,19 @@ def prepare_dataset(input_csv: Path, output_dir: Path, outcome_key: str) -> None
         "unchanged_covariates": ["gender", "cd"],
         "course_columns": course_columns,
         "split_random_state": 42,
+        "valid_step_day_counts": {
+            str(level): int(count)
+            for level, count in data["valid_step_days"]
+            .value_counts()
+            .sort_index()
+            .items()
+        },
+        "step_preprocessing": (
+            "Non-positive step values were treated as missing; participants "
+            "with at least 11 valid days were retained; internal gaps were "
+            "linearly interpolated and leading/trailing gaps were filled with "
+            "the nearest observed value before calculating the 14-day mean."
+        ),
     }
     with open(output_dir / "treatment_meta.json", "w", encoding="utf-8") as handle:
         json.dump(metadata, handle, ensure_ascii=False, indent=2)

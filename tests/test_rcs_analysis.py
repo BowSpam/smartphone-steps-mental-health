@@ -57,6 +57,19 @@ class TestRCSAnalysis(unittest.TestCase):
             }.issubset(predictions.columns)
         )
 
+    def test_preparation_applies_valid_day_threshold_and_interpolation(self) -> None:
+        frame = self.synthetic_frame(rows=40)
+        frame.loc[0, ["step_d1", "step_d7", "step_d14"]] = [np.nan, 0.0, np.nan]
+        frame.loc[1, [f"step_d{day}" for day in range(1, 5)]] = 0.0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.csv"
+            frame.to_csv(path, index=False)
+            prepared = prepare_analysis_data(path, "phq9")
+
+        self.assertEqual(len(prepared.frame), 39)
+        self.assertEqual(prepared.metadata["eligible_rows"], 39)
+        self.assertEqual(prepared.frame["valid_days"].min(), 11)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,11 @@ import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
 
+from analysis.step_preprocessing import (
+    DEFAULT_MINIMUM_VALID_DAYS,
+    preprocess_step_days,
+)
+
 CONTROLS = ["gender", "grade", "weight", "cd", "height", "BMI", "course", "floor"]
 CATEGORICAL_BALANCE_VARIABLES = {"gender", "grade", "cd"}
 OUTCOMES = {"PHQ-9": "phq9", "GAD-7": "gad7"}
@@ -124,8 +129,13 @@ def prepare_data(path: Path) -> tuple[pd.DataFrame, dict[str, object]]:
         raise ValueError(f"Required columns are missing: {missing}")
 
     data = raw.copy()
+    processed_steps = preprocess_step_days(
+        data[step_columns], minimum_valid_days=DEFAULT_MINIMUM_VALID_DAYS
+    )
+    data["valid_step_days"] = processed_steps.valid_days
+    data["avg_daily_steps"] = processed_steps.average_daily_steps
+    data = data.loc[processed_steps.eligible].copy()
     data["course"] = data[course_columns].sum(axis=1, min_count=1)
-    data["avg_daily_steps"] = data[step_columns].sum(axis=1, min_count=14) / 14.0
     data["avg_daily_steps_k"] = data["avg_daily_steps"] / 1000.0
     data["phq9"] = data[phq_columns].sum(axis=1, min_count=9)
     data["gad7"] = data[gad_columns].sum(axis=1, min_count=7)
@@ -135,10 +145,6 @@ def prepare_data(path: Path) -> tuple[pd.DataFrame, dict[str, object]]:
     data["phq8_no_sleep_item"] = (
         data[phq_columns].sum(axis=1, min_count=9) - data["PQ_3"]
     )
-    data["valid_step_days"] = (
-        (data[step_columns].notna()) & (data[step_columns] > 0)
-    ).sum(axis=1)
-
     analysis_columns = [
         "distance",
         "dormitory",
@@ -156,6 +162,7 @@ def prepare_data(path: Path) -> tuple[pd.DataFrame, dict[str, object]]:
         "input_sha256": file_sha256(path),
         "raw_rows": int(len(raw)),
         "analysis_rows": int(len(analysis)),
+        "minimum_valid_days": DEFAULT_MINIMUM_VALID_DAYS,
         "step_columns": step_columns,
         "course_columns": course_columns,
         "distance_levels": {
@@ -169,6 +176,12 @@ def prepare_data(path: Path) -> tuple[pd.DataFrame, dict[str, object]]:
             .sort_index()
             .items()
         },
+        "step_preprocessing": (
+            "Non-positive step values were treated as missing; participants "
+            "with at least 11 valid days were retained; internal gaps were "
+            "linearly interpolated and leading/trailing gaps were filled with "
+            "the nearest observed value before calculating the 14-day mean."
+        ),
     }
     return analysis, metadata
 
